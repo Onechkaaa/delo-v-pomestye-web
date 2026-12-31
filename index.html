@@ -3,8 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes">
-  <title>My project</title>
-  <!-- Впиши сюда ID собственного счётчика Яндекс Метрики перед сборкой WebGL. -->
+  <title>Дело в поместье</title>
   <meta name="yandex-metrica-id" content="116559347">
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #1B1F2A; }
@@ -14,8 +13,6 @@
     #bar { width: min(320px, 70vw); height: 8px; border-radius: 4px; background: #3A4155; overflow: hidden; }
     #fill { width: 0; height: 100%; background: #E3B866; transition: width .2s; }
   </style>
-  <!-- Yandex Games SDK: на хостинге Яндекс Игр доступен по этому пути -->
-  <script src="/sdk.js"></script>
 </head>
 <body>
   <canvas id="unity-canvas" tabindex="-1"></canvas>
@@ -33,31 +30,52 @@
         ssr: true,
         webvisor: true,
         clickmap: true,
+        ecommerce: 'dataLayer',
         referrer: document.referrer,
         url: location.href,
         accurateTrackBounce: true,
         trackLinks: true
       });
-      function saveAnalyticsEvent(name, params) {
-        if (window.ym && counterId > 0) window.ym(counterId, 'reachGoal', name, params || {});
+    }
+
+    let activeCase = null;
+    function saveAnalyticsEvent(name, params) {
+      try {
+        const key = 'manor-case-events';
+        const events = JSON.parse(localStorage.getItem(key) || '[]');
+        events.push({ event: name, ...(params || {}), time: Date.now() });
+        localStorage.setItem(key, JSON.stringify(events.slice(-500)));
+      } catch {
+        // Storage can be disabled inside a third-party iframe.
       }
-      window.manorGameEvent = function (name) { saveAnalyticsEvent(name, {}); };
-      window.manorCaseEvent = function (name, params) {
-        saveAnalyticsEvent(name, params);
-      };
+      if (window.ym && counterId > 0) window.ym(counterId, 'reachGoal', name, params || {});
     }
+    window.manorGameEvent = function (name) { saveAnalyticsEvent(name, {}); };
+    window.manorCaseEvent = function (name, params) {
+      if (name === 'case_start' || name === 'case_resume') activeCase = params;
+      if (name === 'case_complete' || name === 'case_menu_exit') activeCase = null;
+      if (activeCase && params) activeCase = params;
+      saveAnalyticsEvent(name, params);
+    };
+    window.addEventListener('pagehide', () => {
+      if (activeCase) window.manorCaseEvent('case_page_exit', activeCase);
+    });
 
-    // Yandex SDK. Если страница открыта не на Яндекс Играх (например, локально), игра работает без рекламы.
-    window.ysdk = null;
-    if (typeof YaGames !== 'undefined') {
-      YaGames.init().then(function (sdk) {
-        window.ysdk = sdk;
-        // игра могла сообщить о готовности раньше, чем SDK проснулся
-        if (window.__ygGameReady && sdk.features && sdk.features.LoadingAPI) sdk.features.LoadingAPI.ready();
-      }).catch(function (e) { console.warn('YaGames.init:', e); });
+    let platformReady = Promise.resolve(null);
+    if (window.parent !== window) {
+      platformReady = new Promise((resolve) => {
+        const sdkScript = document.createElement('script');
+        sdkScript.src = 'https://games.pikabu.ru/sdk/sdk.js';
+        sdkScript.async = true;
+        sdkScript.onload = () => Promise.resolve().then(() => PkbSDK.init()).then(resolve, () => resolve(null));
+        sdkScript.onerror = () => resolve(null);
+        document.head.appendChild(sdkScript);
+      });
     }
-
-    // Нельзя открывать контекстное меню и прокручивать страницу жестами
+    function syncAudio() {
+      if (window.unityInstance) window.unityInstance.SendMessage('YandexSdk', 'OnPageVisibility', document.hidden ? 'hidden' : 'visible');
+    }
+    document.addEventListener('visibilitychange', syncAudio);
     document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
     var buildUrl = "Build";
@@ -66,10 +84,9 @@
       frameworkUrl: buildUrl + "/ManorWeb.framework.js.unityweb",
       codeUrl: buildUrl + "/ManorWeb.wasm.unityweb",
       streamingAssetsUrl: "StreamingAssets",
-      companyName: "DefaultCompany",
-      productName: "My project",
+      companyName: "LocalTest31984",
+      productName: "Дело в поместье",
       productVersion: "1.0",
-      // чёткая картинка на экранах с высокой плотностью пикселей (телефоны, ноутбуки с масштабом 150%)
       devicePixelRatio: window.devicePixelRatio || 1
     };
 
@@ -80,8 +97,10 @@
       createUnityInstance(document.getElementById("unity-canvas"), config, function (p) {
         fill.style.width = (100 * p) + "%";
       }).then(function (instance) {
-        window.unityInstance = instance;   // через него приходят ответы рекламы (YandexGames.jslib)
+        window.unityInstance = instance;
         document.getElementById("loader").remove();
+        syncAudio();
+        platformReady.then(sdk => { if (sdk) sdk.gameStarted(); }).catch(console.warn);
       }).catch(function (message) { alert(message); });
     };
     document.body.appendChild(script);
